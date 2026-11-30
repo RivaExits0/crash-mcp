@@ -7,9 +7,7 @@ import struct
 from typing import Any, Dict, List, Optional
 
 from minidump.minidumpfile import MinidumpFile
-from minidump.minidumpreader import MinidumpFileReader
 from minidump.streams.SystemInfoStream import PROCESSOR_ARCHITECTURE
-from minidump.constants import MINIDUMP_STREAM_TYPE
 
 ARCH_MAP = {
     PROCESSOR_ARCHITECTURE.AMD64: "x64",
@@ -60,7 +58,7 @@ class MinidumpAnalyzer:
         return ARCH_MAP.get(pa, ARCH_MAP.get(name, name))
 
     def _modules(self) -> List[Dict[str, Any]]:
-        out = []
+        out: List[Dict[str, Any]] = []
         ml = self.md.modules
         if ml is None:
             return out
@@ -73,7 +71,7 @@ class MinidumpAnalyzer:
         return out
 
     def _threads(self) -> List[Dict[str, Any]]:
-        out = []
+        out: List[Dict[str, Any]] = []
         tl = self.md.threads
         if tl is None:
             return out
@@ -129,6 +127,11 @@ class MinidumpAnalyzer:
         return {"thread_id": None, "code": None, "address": None}
 
     def read_memory(self, addr: int, size: int) -> Optional[bytes]:
+        if size <= 0 or addr < 0:
+            return b"" if size == 0 else None
+        # Disassembly windows are small; refuse absurd direct reads.
+        if size > 1_048_576:
+            raise MinidumpError("read size exceeds 1 MiB")
         try:
             return self.reader.read(addr, size)
         except Exception:
@@ -161,6 +164,9 @@ class MinidumpAnalyzer:
         }
 
     def stack_frames(self, thread_id: int, limit: int, offset: int) -> Dict[str, Any]:
+        # Keep direct API callers bounded too, not just the MCP wrapper.
+        limit = max(0, min(int(limit), 1000))
+        offset = max(0, min(int(offset), 100_000))
         t = self._find_thread(thread_id)
         if t is None:
             return {"error": f"thread {thread_id} not found", "frames": []}
@@ -171,7 +177,6 @@ class MinidumpAnalyzer:
         if pc is not None:
             frames.append({"index": 0, "address": pc, "address_str": self.addr_str(pc)})
         bp = regs.get("rbp") or regs.get("ebp")
-        sp = regs.get("rsp") or regs.get("esp")
         # walk rbp chain
         if bp and self.arch in ("x64", "x86"):
             cur = bp
@@ -280,12 +285,16 @@ class MinidumpAnalyzer:
         return {
             "format_a": "minidump", "format_b": "minidump",
             "exception_code_a": hex(self.crash_code) if self.crash_code is not None else "unknown",
-            "exception_code_b": hex(other.crash_code) if other.crash_code is not None else "unknown",
+            "exception_code_b": (hex(other.crash_code) if other.crash_code is not None else "unknown"),
             "crash_address_a": (f"0x{self.crash_addr:x}" if self.crash_addr is not None else "unknown"),
             "crash_address_b": (f"0x{other.crash_addr:x}" if other.crash_addr is not None else "unknown"),
-            "arch_a": self.arch, "arch_b": other.arch,
-            "module_a": (self.module_for_addr(self.crash_addr)["name"] if self.crash_addr is not None and self.module_for_addr(self.crash_addr) else "unknown"),
-            "module_b": (other.module_for_addr(other.crash_addr)["name"] if other.crash_addr is not None and other.module_for_addr(other.crash_addr) else "unknown"),
-            "thread_count_a": len(self.threads), "thread_count_b": len(other.threads),
+            "arch_a": self.arch,
+            "arch_b": other.arch,
+            "module_a": (lambda m: m["name"] if m is not None else "unknown")(
+                self.module_for_addr(self.crash_addr) if self.crash_addr is not None else None),
+            "module_b": (lambda m: m["name"] if m is not None else "unknown")(
+                other.module_for_addr(other.crash_addr) if other.crash_addr is not None else None),
+            "thread_count_a": len(self.threads),
+            "thread_count_b": len(other.threads),
             "note": "best-effort comparison; stack unwinding may be unavailable",
         }

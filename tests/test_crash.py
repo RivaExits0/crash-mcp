@@ -11,7 +11,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 from crash_mcp.analyzer import CrashAnalyzer, CrashSessionError
-from crash_mcp.elf_core import ElfCore, ElfCoreError
+from crash_mcp.elf_core import ElfCore
 
 CORE = os.path.join(ROOT, "tests", "core")
 CRASH_BIN = os.path.join(ROOT, "tests", "crash")

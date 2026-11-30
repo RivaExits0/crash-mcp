@@ -31,14 +31,11 @@ are fully supported.
 
 ## Install
 
-### From PyPI (when published)
-```bash
-pip install crash-mcp
-```
+crash-mcp is distributed from GitHub; it is not published on PyPI.
 
-### From GitHub
+### From GitHub (pinned release)
 ```bash
-pip install git+https://github.com/RivaExits0/crash-mcp.git
+pip install "crash-mcp @ git+https://github.com/RivaExits0/crash-mcp.git@v0.1.1"
 ```
 
 ### From Source
@@ -351,13 +348,13 @@ src/crash_mcp/
 
 ## 📦 Release
 
-- **Latest:** [v0.1.0](https://github.com/RivaExits0/crash-mcp/releases/tag/v0.1.0)
-- **Install from release:** `pip install git+https://github.com/RivaExits0/crash-mcp.git@v0.1.0`
+- **Latest:** [v0.1.1](https://github.com/RivaExits0/crash-mcp/releases/tag/v0.1.1)
+- **Install from release:** `pip install "crash-mcp @ git+https://github.com/RivaExits0/crash-mcp.git@v0.1.1"`
 
 ### Create Release
 ```bash
-git tag -a v0.1.0 -m "crash-mcp v0.1.0: Initial release"
-git push origin v0.1.0
+git tag -a v0.1.1 -m "crash-mcp v0.1.1: Hardening and safer analysis"
+git push origin v0.1.1
 ```
 
 ---

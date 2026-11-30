@@ -1,12 +1,14 @@
-import os, sys, types
+import os
+import sys
+import types
+
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
 
-import pytest
-from unittest import mock
-from crash_mcp.minidump_reader import MinidumpAnalyzer
 from minidump.streams.SystemInfoStream import PROCESSOR_ARCHITECTURE
+
+from crash_mcp.minidump_reader import MinidumpAnalyzer
 
 
 def make_fake_md():
@@ -50,7 +52,6 @@ def test_minidump_mock_happy_path(monkeypatch, tmp_path):
     p = tmp_path / "fake.dmp"
     p.write_bytes(b"MDMP" + b"\x00" * 100)
     import minidump.minidumpfile as mdf
-    from crash_mcp.minidump_reader import MinidumpAnalyzer
     monkeypatch.setattr(mdf.MinidumpFile, "parse", staticmethod(lambda path: fake))
     a = MinidumpAnalyzer(str(p))
     assert a.arch == "x64"
@@ -76,7 +77,6 @@ def test_minidump_mock_no_exception(monkeypatch, tmp_path):
     p = tmp_path / "fake.dmp"
     p.write_bytes(b"MDMP" + b"\x00" * 100)
     import minidump.minidumpfile as mdf
-    from crash_mcp.minidump_reader import MinidumpAnalyzer
     monkeypatch.setattr(mdf.MinidumpFile, "parse", staticmethod(lambda path: fake))
     a = MinidumpAnalyzer(str(p))
     assert a.crash_code is None
@@ -89,7 +89,6 @@ def test_minidump_mock_unknown_arch(monkeypatch, tmp_path):
     p = tmp_path / "fake.dmp"
     p.write_bytes(b"MDMP" + b"\x00" * 100)
     import minidump.minidumpfile as mdf
-    from crash_mcp.minidump_reader import MinidumpAnalyzer
     monkeypatch.setattr(mdf.MinidumpFile, "parse", staticmethod(lambda path: fake))
     a = MinidumpAnalyzer(str(p))
     assert a.arch not in ("x64", "x86")

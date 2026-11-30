@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 try:
-    from mcp.server.fastmcp import FastMCP
+    from mcp.server.fastmcp import FastMCP  # type: ignore[attr-defined]
 except Exception:
     from mcp.server.mcpserver import MCPServer as FastMCP
 
-from crash_mcp.analyzer import SESSION, CrashSessionError
+from crash_mcp.analyzer import SESSION
 
 mcp = FastMCP("crash")
 

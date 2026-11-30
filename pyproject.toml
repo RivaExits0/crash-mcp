@@ -1,6 +1,6 @@
 [project]
 name = "crash-mcp"
-version = "0.1.0"
+version = "0.1.1"
 description = "MCP server for inspecting native crash dumps (ELF core and Windows minidump)"
 readme = "README.md"
 requires-python = ">=3.10"
@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest"]
+lint = ["ruff>=0.6", "mypy>=1.10"]
 
 [project.scripts]
 crash-mcp = "crash_mcp.server:main"
@@ -48,3 +49,18 @@ where = ["src"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["src"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E402"]
+
+[tool.mypy]
+python_version = "3.10"
+files = ["src/crash_mcp"]
+ignore_missing_imports = true
