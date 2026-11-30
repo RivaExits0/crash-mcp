@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import struct
 import subprocess
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 from elftools.elf.elffile import ELFFile
 from elftools.elf.segments import NoteSegment
@@ -50,8 +50,12 @@ class ElfCore:
         self.crash_pc: Optional[int] = None
         self.process_name: Optional[str] = None
         self.signal_code: Optional[int] = None
-        self._parse_notes()
-        self._parse_modules()
+        try:
+            self._parse_notes()
+            self._parse_modules()
+        except Exception as e:
+            self.close()
+            raise ElfCoreError(f"malformed ELF core notes: {e}")
 
     def close(self):
         try:
@@ -112,7 +116,7 @@ class ElfCore:
             self.crash_pc = self.threads[0].get("pc")
 
     def _parse_prstatus_bytes(self, desc) -> Dict[str, Any]:
-        result = {"pid": None, "signal": 0, "pc": None, "regs": {}}
+        result: Dict[str, Any] = {"pid": None, "signal": 0, "pc": None, "regs": {}}
         if not isinstance(desc, (bytes, bytearray)):
             # maybe dict
             if isinstance(desc, dict):
@@ -127,7 +131,11 @@ class ElfCore:
                             break
             return result
         data = bytes(desc)
-        result["signal"] = struct.unpack_from("<i", data, 0)[0]
+        # elf_prstatus starts with elf_siginfo (12 bytes), then pr_cursig.
+        if len(data) >= 14:
+            result["signal"] = struct.unpack_from("<h", data, 12)[0]
+        elif len(data) >= 4:
+            result["signal"] = struct.unpack_from("<i", data, 0)[0]
         is64 = self.arch in ("x64", "arm64")
         if is64:
             pid_off = 32
@@ -187,7 +195,7 @@ class ElfCore:
 
     def _parse_prstatus(self, desc) -> Dict[str, Any]:
         # desc is dict-like from pyelftools for NT_PRSTATUS
-        result = {"pid": 0, "signal": 0, "pc": None, "regs": {}}
+        result: Dict[str, Any] = {"pid": 0, "signal": 0, "pc": None, "regs": {}}
         try:
             # pyelftools returns a dict with 'pr_pid', 'pr_cursig', 'pr_reg'
             result["pid"] = desc.get("pr_pid", 0) if isinstance(desc, dict) else 0
@@ -226,25 +234,31 @@ class ElfCore:
 
     # ---------- memory ----------
     def read_memory(self, addr: int, size: int) -> Optional[bytes]:
+        if size <= 0 or addr < 0:
+            return b"" if size == 0 else None
         for seg in self._loads:
             vaddr = seg["p_vaddr"]
             filesz = seg["p_filesz"]
             if vaddr <= addr < vaddr + filesz:
                 off = addr - vaddr
-                if off + size > filesz:
-                    # maybe span segments; return partial
-                    avail = filesz - off
-                    if avail <= 0:
-                        return None
-                    data = seg.data()[off:off + avail]
-                    # try to fill rest from next segments
-                    rest = size - len(data)
-                    if rest > 0:
-                        nxt = self.read_memory(addr + len(data), rest)
-                        if nxt:
-                            data += nxt
-                    return data
-                return seg.data()[off:off + size]
+                # Read only the requested slice directly from the dump file.
+                # seg.data() would load the whole (possibly multi-GB) segment
+                # for every disassembly call.
+                n = min(size, filesz - off)
+                try:
+                    self._f.seek(seg["p_offset"] + off)
+                    data = self._f.read(n)
+                except Exception:
+                    return None
+                if not data:
+                    return None
+                # A requested range may span into the next PT_LOAD segment.
+                rest = size - len(data)
+                if rest > 0:
+                    nxt = self.read_memory(addr + len(data), rest)
+                    if nxt:
+                        data += nxt
+                return data
         return None
 
     def module_for_addr(self, addr: int) -> Optional[Dict[str, Any]]:
@@ -264,15 +278,23 @@ class ElfCore:
         gdb = self._find_gdb()
         if not gdb:
             return {"available": False, "error": "gdb not found", "traces": {}}
-        cmd = [gdb, "-batch", "-nx", "-q"]
+        # Absolute paths ensure a file named "-x" or "--command=..." can never
+        # be interpreted as a gdb option. -iex runs before the executable and
+        # core are loaded, so local auto-load scripts are disabled.
+        cmd = [
+            gdb, "-batch", "-nx", "-q",
+            "-iex", "set auto-load off",
+            "-iex", "set pagination off",
+            "-iex", "set width 0",
+        ]
         exe = None
         for b in binary_paths or []:
-            if os.path.isfile(b):
-                exe = b
+            if b and os.path.isfile(b):
+                exe = os.path.abspath(os.path.expanduser(b))
                 break
         if exe:
             cmd.append(exe)
-        cmd.append(self.path)
+        cmd.append(os.path.abspath(self.path))
         cmd += ["-ex", "set pagination off", "-ex", "thread apply all bt"]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
@@ -282,8 +304,8 @@ class ElfCore:
             return {"available": True, "error": str(e), "traces": {}}
         # parse per-thread bt
         traces = self._parse_gdb_bt(proc.stdout)
-        return {"available": True, "error": None, "raw": proc.stdout, "traces": traces,
-                "stderr": proc.stderr}
+        return {"available": True, "error": None, "raw": proc.stdout[:1_000_000],
+                "traces": traces, "stderr": proc.stderr[:10_000]}
 
     def _find_gdb(self) -> Optional[str]:
         import shutil
@@ -312,7 +334,7 @@ class ElfCore:
             elif current is not None and stripped.startswith("#"):
                 traces[current].append(stripped)
         if not traces and text.strip():
-            traces["1"] = [l.strip() for l in text.splitlines() if l.strip().startswith("#")]
+            traces["1"] = [line.strip() for line in text.splitlines() if line.strip().startswith("#")]
         return traces
 
     # ---------- disassembly ----------
