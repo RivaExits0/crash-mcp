@@ -1,6 +1,7 @@
 # crash-mcp
 
 [![CI](https://github.com/RivaExits0/crash-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/RivaExits0/crash-mcp/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/RivaExits0/crash-mcp?label=v0.1.1)](https://github.com/RivaExits0/crash-mcp/releases/tag/v0.1.1)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
@@ -14,6 +15,14 @@ trace to an AI assistant. It never executes the dump.
 > okunur analiz yapar.
 
 ---
+
+## ✨ What's New in v0.1.1
+
+- 🛡 **Bounded dump handling**: size/path limits, atomic failed loads
+- 🔍 **Safe gdb invocation**: absolute paths, auto-load disabled, output capped
+- 📖 **Direct segment reads**: no full-segment loading
+- 🐍 **Python 3.10–3.12** on Linux CI
+- 📋 **Lint & type checks** (ruff + mypy) in CI
 
 ## Platform Support
 
