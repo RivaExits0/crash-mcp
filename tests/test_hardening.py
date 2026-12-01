@@ -12,8 +12,12 @@ import pytest
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 sys.path.insert(0, os.path.join(ROOT, "src"))
+sys.path.insert(0, os.path.join(ROOT, "tests"))
+
+import make_core  # noqa: E402
 
 import crash_mcp.analyzer as analyzer_mod  # noqa: E402
+import crash_mcp.elf_core as elf_core_mod  # noqa: E402
 from crash_mcp.analyzer import CrashAnalyzer, CrashSessionError  # noqa: E402
 from crash_mcp.elf_core import ElfCore  # noqa: E402
 from crash_mcp.minidump_reader import MinidumpAnalyzer, MinidumpError  # noqa: E402
@@ -23,6 +27,43 @@ def _write(tmp_path, name, data=b"\x7fELF"):
     path = tmp_path / name
     path.write_bytes(data)
     return str(path)
+
+
+def test_fixture_ensure_rebuilds_invalid_cached_core(tmp_path, monkeypatch):
+    binary = tmp_path / "crash"
+    core = tmp_path / "core"
+    binary.write_bytes(b"binary")
+    core.write_bytes(b"\x7fELF")
+    assert make_core._is_core_fixture(str(core)) is False
+    monkeypatch.setattr(make_core, "IS_LINUX", True)
+    monkeypatch.setattr(make_core, "BIN", str(binary))
+    monkeypatch.setattr(make_core, "CORE", str(core))
+    monkeypatch.setattr(make_core, "_is_core_fixture", lambda path: False)
+
+    def fake_capture():
+        core.write_bytes(b"\x7fELF" + b"valid")
+        return str(core)
+
+    monkeypatch.setattr(make_core, "capture_core", fake_capture)
+    assert make_core.ensure() == str(core)
+    assert core.read_bytes() == b"\x7fELFvalid"
+
+
+def test_elf_rejecting_noncore_closes_file(tmp_path, monkeypatch):
+    path = tmp_path / "program"
+    path.write_bytes(open("/bin/true", "rb").read())
+    opened = []
+    real_open = open
+
+    def tracked_open(*args, **kwargs):
+        handle = real_open(*args, **kwargs)
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setattr("builtins.open", tracked_open)
+    with pytest.raises(elf_core_mod.ElfCoreError, match="not an ELF core dump"):
+        ElfCore(str(path))
+    assert opened and opened[0].closed
 
 
 # --------------------------------------------------------------------------- #
@@ -126,6 +167,22 @@ def test_elf_read_memory_rejects_invalid_ranges(tmp_path):
         core._f.close()
 
 
+def test_elf_read_memory_includes_zero_filled_tail(tmp_path):
+    path = _write(tmp_path, "core", b"PAYLOAD")
+    core = ElfCore.__new__(ElfCore)
+    core._f = open(path, "rb")
+    core._loads = [{
+        "p_vaddr": 0x1000,
+        "p_offset": 0,
+        "p_filesz": 7,
+        "p_memsz": 12,
+    }]
+    try:
+        assert core.read_memory(0x1000, 12) == b"PAYLOAD" + b"\x00" * 5
+    finally:
+        core._f.close()
+
+
 def test_minidump_read_memory_rejects_invalid_ranges(tmp_path):
     analyzer = MinidumpAnalyzer.__new__(MinidumpAnalyzer)
 
@@ -181,3 +238,19 @@ def test_gdb_backtrace_reports_failure(tmp_path, monkeypatch):
     result = core.gdb_backtrace([], timeout=5)
     assert result["available"] is True
     assert result["error"]
+
+
+def test_gdb_backtrace_reports_nonzero_exit(tmp_path, monkeypatch):
+    core = ElfCore.__new__(ElfCore)
+    core.path = str(tmp_path / "core")
+    monkeypatch.setattr(ElfCore, "_find_gdb", lambda self: "/usr/bin/gdb")
+
+    class _Proc:
+        stdout = ""
+        stderr = "bad core"
+        returncode = 1
+
+    monkeypatch.setattr("crash_mcp.elf_core.subprocess.run", lambda cmd, **kwargs: _Proc())
+    result = core.gdb_backtrace([], timeout=5)
+    assert result["available"] is True
+    assert result["error"] == "gdb exited with status 1"

@@ -39,6 +39,7 @@ class ElfCore:
         except Exception as e:
             raise ElfCoreError(f"not a valid ELF file: {e}")
         if self.elf.header.e_type != "ET_CORE":
+            self.close()
             raise ElfCoreError(f"not an ELF core dump (e_type={self.elf.header.e_type})")
         self.arch = ARCH_MAP.get(_machine_name(self.elf.header.e_machine), _machine_name(self.elf.header.e_machine))
         self.os = "Linux/Unix"
@@ -236,30 +237,41 @@ class ElfCore:
     def read_memory(self, addr: int, size: int) -> Optional[bytes]:
         if size <= 0 or addr < 0:
             return b"" if size == 0 else None
-        for seg in self._loads:
-            vaddr = seg["p_vaddr"]
-            filesz = seg["p_filesz"]
-            if vaddr <= addr < vaddr + filesz:
-                off = addr - vaddr
-                # Read only the requested slice directly from the dump file.
-                # seg.data() would load the whole (possibly multi-GB) segment
-                # for every disassembly call.
-                n = min(size, filesz - off)
+        # PT_LOAD describes p_memsz bytes in memory, while only p_filesz bytes
+        # are present in the dump. The remainder is ELF zero-fill (typically
+        # .bss) and must still be readable by disassembly/inspection callers.
+        current = addr
+        remaining = size
+        chunks = []
+        loads = sorted(self._loads, key=lambda s: s["p_vaddr"])
+        while remaining:
+            seg = next(
+                (s for s in loads if s["p_vaddr"] <= current < s["p_vaddr"] + s["p_memsz"]),
+                None,
+            )
+            if seg is None:
+                break
+            seg_end = seg["p_vaddr"] + seg["p_memsz"]
+            n = min(remaining, seg_end - current)
+            file_end = seg["p_vaddr"] + seg["p_filesz"]
+            file_n = max(0, min(n, file_end - current))
+            if file_n:
                 try:
-                    self._f.seek(seg["p_offset"] + off)
-                    data = self._f.read(n)
+                    self._f.seek(seg["p_offset"] + (current - seg["p_vaddr"]))
+                    data = self._f.read(file_n)
                 except Exception:
                     return None
-                if not data:
+                if len(data) != file_n:
                     return None
-                # A requested range may span into the next PT_LOAD segment.
-                rest = size - len(data)
-                if rest > 0:
-                    nxt = self.read_memory(addr + len(data), rest)
-                    if nxt:
-                        data += nxt
-                return data
-        return None
+                chunks.append(data)
+            zero_n = n - file_n
+            if zero_n:
+                chunks.append(b"\x00" * zero_n)
+            current += n
+            remaining -= n
+        if not chunks:
+            return None
+        return b"".join(chunks)
 
     def module_for_addr(self, addr: int) -> Optional[Dict[str, Any]]:
         for m in self.modules:
@@ -304,7 +316,10 @@ class ElfCore:
             return {"available": True, "error": str(e), "traces": {}}
         # parse per-thread bt
         traces = self._parse_gdb_bt(proc.stdout)
-        return {"available": True, "error": None, "raw": proc.stdout[:1_000_000],
+        error = None
+        if proc.returncode != 0:
+            error = f"gdb exited with status {proc.returncode}"
+        return {"available": True, "error": error, "raw": proc.stdout[:1_000_000],
                 "traces": traces, "stderr": proc.stderr[:10_000]}
 
     def _find_gdb(self) -> Optional[str]:

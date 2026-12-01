@@ -126,16 +126,29 @@ def ensure() -> str | None:
     and fails loudly when the fixture cannot be produced.
     """
     if not IS_LINUX:
-        return CORE if os.path.exists(CORE) else None
+        return CORE if _is_core_fixture(CORE) else None
     try:
         if not os.path.exists(BIN):
             build()
-        if not os.path.exists(CORE):
+        if not _is_core_fixture(CORE):
+            if os.path.exists(CORE):
+                os.remove(CORE)
             return capture_core()
     except Exception as exc:  # noqa: BLE001 - fixture setup must never abort pytest
         print(f"warning: could not prepare ELF core fixture: {exc}", file=sys.stderr)
         return None
     return CORE
+
+
+def _is_core_fixture(path: str) -> bool:
+    """Return whether a cached fixture parses as an ELF core file."""
+    try:
+        from elftools.elf.elffile import ELFFile
+
+        with open(path, "rb") as f:
+            return ELFFile(f).header.e_type == "ET_CORE"
+    except Exception:  # noqa: BLE001 - fixture validation must never abort pytest
+        return False
 
 
 def main() -> int:
