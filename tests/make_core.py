@@ -119,17 +119,22 @@ def capture_core() -> str | None:
 def ensure() -> str | None:
     """Build the binary and core dump if they are missing.
 
-    On non-Linux platforms, returns None if the core dump is not available;
-    callers that need a core dump should skip or handle gracefully.
+    This is a best-effort helper for the test suite: any build or capture
+    failure is reported on stderr and returns ``None`` so callers can skip
+    core-dependent tests instead of failing the whole session.  The explicit
+    ``make core`` path still calls :func:`build`/:func:`capture_core` directly
+    and fails loudly when the fixture cannot be produced.
     """
     if not IS_LINUX:
         return CORE if os.path.exists(CORE) else None
-    if not os.path.exists(BIN):
-        build()
-    if not os.path.exists(CORE):
-        core = capture_core()
-        if core is None:
-            return None
+    try:
+        if not os.path.exists(BIN):
+            build()
+        if not os.path.exists(CORE):
+            return capture_core()
+    except Exception as exc:  # noqa: BLE001 - fixture setup must never abort pytest
+        print(f"warning: could not prepare ELF core fixture: {exc}", file=sys.stderr)
+        return None
     return CORE
 
 
