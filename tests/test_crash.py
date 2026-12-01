@@ -5,7 +5,10 @@ host (x86_64, aarch64, ...).
 """
 
 import os
+import shutil
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -16,6 +19,15 @@ from crash_mcp.elf_core import ElfCore
 CORE = os.path.join(ROOT, "tests", "core")
 CRASH_BIN = os.path.join(ROOT, "tests", "crash")
 BAD = os.path.join(ROOT, "tests", "not_a_dump.bin")
+
+pytestmark = pytest.mark.skipif(
+    not os.path.isfile(CORE),
+    reason="ELF core fixture not available (run 'make core' on Linux)",
+)
+requires_gdb = pytest.mark.skipif(
+    shutil.which("gdb") is None,
+    reason="gdb is not installed",
+)
 
 
 def _core():
@@ -80,6 +92,7 @@ def test_elf_threads_marks_crashed_thread():
     assert crashed[0]["thread_id"] == a.loaded.crash_thread
 
 
+@requires_gdb
 def test_elf_stack():
     a = CrashAnalyzer()
     a.load(CORE, binary_paths=[CRASH_BIN])
@@ -97,6 +110,7 @@ def test_elf_stack_wrong_thread():
     assert res.get("error")
 
 
+@requires_gdb
 def test_elf_stack_pagination():
     a = CrashAnalyzer()
     a.load(CORE, binary_paths=[CRASH_BIN])

@@ -3,7 +3,10 @@
 import asyncio
 import json
 import os
+import shutil
 import sys
+
+import pytest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -17,7 +20,11 @@ def ensure_core():
 
 
 def test_mcp_crash():
-    ensure_core()
+    core = ensure_core()
+    if not core or not os.path.isfile(core):
+        pytest.skip("ELF core fixture not available (run 'make core' on Linux)")
+    if shutil.which("gdb") is None:
+        pytest.skip("gdb is not installed")
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
