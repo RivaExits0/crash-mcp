@@ -92,3 +92,19 @@ def test_minidump_mock_unknown_arch(monkeypatch, tmp_path):
     monkeypatch.setattr(mdf.MinidumpFile, "parse", staticmethod(lambda path: fake))
     a = MinidumpAnalyzer(str(p))
     assert a.arch not in ("x64", "x86")
+
+
+def test_minidump_close_releases_parser_handle(monkeypatch, tmp_path):
+    fake = make_fake_md()
+    handle = types.SimpleNamespace(closed=False)
+    handle.close = lambda: setattr(handle, "closed", True)
+    fake.file_handle = handle
+    p = tmp_path / "fake.dmp"
+    p.write_bytes(b"MDMP" + b"\x00" * 100)
+    import minidump.minidumpfile as mdf
+    monkeypatch.setattr(mdf.MinidumpFile, "parse", staticmethod(lambda path: fake))
+
+    a = MinidumpAnalyzer(str(p))
+    a.close()
+    a.close()
+    assert handle.closed

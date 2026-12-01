@@ -31,18 +31,31 @@ class MinidumpAnalyzer:
             self.md = MinidumpFile.parse(path)
         except Exception as e:
             raise MinidumpError(f"not a valid minidump: {e}")
-        self.reader = self.md.get_reader()
-        self.arch = self._arch()
-        self.os = "Windows"
-        self.modules = self._modules()
-        self.threads = self._threads()
-        self.exception = self._exception()
-        self.crash_thread = self.exception.get("thread_id")
-        self.crash_code = self.exception.get("code")
-        self.crash_addr = self.exception.get("address")
-        if self.crash_thread is None and self.threads:
-            self.crash_thread = self.threads[0]["thread_id"]
-            self.crash_addr = self.threads[0].get("pc")
+        try:
+            self.reader = self.md.get_reader()
+            self.arch = self._arch()
+            self.os = "Windows"
+            self.modules = self._modules()
+            self.threads = self._threads()
+            self.exception = self._exception()
+            self.crash_thread = self.exception.get("thread_id")
+            self.crash_code = self.exception.get("code")
+            self.crash_addr = self.exception.get("address")
+            if self.crash_thread is None and self.threads:
+                self.crash_thread = self.threads[0]["thread_id"]
+                self.crash_addr = self.threads[0].get("pc")
+        except Exception:
+            self.close()
+            raise
+
+    def close(self) -> None:
+        """Release the file handle owned by the minidump parser."""
+        handle = getattr(getattr(self, "md", None), "file_handle", None)
+        if handle is not None:
+            try:
+                handle.close()
+            except Exception:
+                pass
 
     def _arch(self) -> str:
         si = self.md.sysinfo
