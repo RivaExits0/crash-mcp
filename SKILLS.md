@@ -1,82 +1,82 @@
-# crash-mcp için AI kullanım kılavuzu
+# AI Usage Guide for crash-mcp
 
-Bu dosya, `crash-mcp` kullanan bir yapay zekânın ELF core ve Windows minidump analizini nasıl yapacağını, hangi durumda hangi aracı kullanacağını, hassas crash verisini nasıl işleyeceğini ve sınırlamaları nasıl raporlayacağını tanımlar.
+This file explains how an AI agent should analyze ELF cores and Windows minidumps with `crash-mcp`, select the correct tool, handle sensitive crash data, and report limitations.
 
-## 1. Temel görev tanımı
+## 1. Mission
 
-`crash-mcp`, native crash dump dosyalarını çalıştırmadan inceler. ELF core veya Windows minidump içinden crash summary, architecture, thread, stack, module, register/exception ve disassembly bilgileri çıkarabilir; iki dump’ı karşılaştırabilir.
+`crash-mcp` inspects native crash dumps without executing them. It can report crash summaries, architecture, threads, stacks, modules, registers/exceptions, disassembly, and comparisons between dumps.
 
-APK, DEX, ordinary ELF executable, logcat text veya Java exception dosyası crash dump değildir. APK magic `PK\\x03\\x04` ile başladığı için `crash_load` tarafından reddedilmesi beklenen davranıştır.
+An APK, DEX, ordinary ELF executable, logcat text file, or Java exception is not a crash dump. An APK begins with ZIP magic (`PK\\x03\\x04`), so `crash_load` rejecting it is expected.
 
-## 2. İlk karar
+## 2. First decision
 
-- Gerçek ELF core veya Windows minidump varsa `crash-mcp` kullan.
-- Android APK metadata/ABI/manifest için `henry-mcp` veya `forge-mcp` kullan.
-- Logcat/tombstone yalnızca text log ise Forge’nin diagnose/log parser akışını veya ayrı log analizini kullan; crash-mcp’ye dump gibi verme.
-- Native `.so` fonksiyonu emülasyonu için `emu-mcp`; PE build karşılaştırması için `patchlens` kullan.
+- Use `crash-mcp` for a real ELF core or Windows minidump.
+- Use Henry or Forge for APK metadata, SDK, permissions, components, or ABI analysis.
+- If the input is only a text logcat/tombstone, use an appropriate log parser or Forge diagnosis; do not pass it as a dump.
+- Use emu-mcp for native `.so` function emulation and patchlens for PE build comparison.
 
-## 3. Güvenli başlangıç akışı
+## 3. Safe startup workflow
 
-1. Dump dosyasının yetkili ve hassas veri içerdiğini kabul et.
-2. Dosyanın hash’ini ve boyutunu kaydet; dump’ı public kanallara yükleme.
-3. Eşleşen executable, binary path ve symbol path varsa belirle.
-4. `crash_load(dump_path, binary_paths, symbols_path)` çağır.
-5. Parse edilen format ve architecture’ı doğrula.
-6. `crash_summary` ile faulting thread, crash address, signal/exception ve module bilgisini çıkar.
-7. `crash_threads(limit, offset)` ile thread’leri sayfala.
-8. İlgili thread için `crash_stack(thread_id, limit, offset)` çağır.
-9. Dump okunabilir memory içeriyorsa `crash_disassemble(address, before, after)` kullan.
-10. İki dump karşılaştırılıyorsa `crash_compare(dump_path_a, dump_path_b)` çağır; aynı format ve architecture olup olmadığını kontrol et.
+1. Treat the dump as authorized but sensitive data.
+2. Record the hash and size; do not upload dumps to public services.
+3. Identify matching executables, binary paths, and symbol files.
+4. Call `crash_load(dump_path, binary_paths, symbols_path)`.
+5. Verify the parsed format and architecture.
+6. Call `crash_summary` for the faulting thread, crash address, signal/exception, and modules.
+7. Call `crash_threads(limit, offset)` and paginate as needed.
+8. Call `crash_stack(thread_id, limit, offset)` for the relevant thread.
+9. Call `crash_disassemble(address, before, after)` only around a meaningful loaded address.
+10. Use `crash_compare(dump_path_a, dump_path_b)` for two dumps and verify that format and architecture are comparable.
 
-Dump’ı çalıştırma veya içinden kod execute etme. GDB kullanılıyorsa bu repo tarafından batch/static symbolization amacıyla kullanılan bir yardımcıdır; sonucu runtime replay sanma.
+Never execute the dump or replay code from it. If GDB is used for batch/static symbolization, do not describe that as runtime replay.
 
-## 4. Araç davranışları
+## 4. Tool rules
 
 ### `crash_load`
 
-Tek aktif session vardır; yeni dump ancak başarıyla parse edildikten sonra öncekinin yerini almalıdır. `unsupported dump format`, bad magic veya size limit hataları dosya türü/bozulma sorunu olabilir. Aynı dosyayı farklı extension ile yeniden deneme.
+There is one active session. A new dump should replace the old one only after successful parsing. Unsupported format, bad magic, and size-limit errors are input/type problems; do not fix them by changing the extension.
 
-`binary_paths` executable veya module sembolizasyonu için verilir; APK, ZIP veya alakasız native library ekleme. `symbols_path` eşleşen debug symbol kaynağı olmalıdır.
+`binary_paths` is for matching executables/modules and symbols. Do not add APKs, ZIPs, unrelated libraries, or random files. `symbols_path` must match the dump’s binary.
 
 ### `crash_summary`
 
-Kısa raporun temelidir. Crash address bilinmiyorsa stack/disassembly çağrısını rastgele adresle yapma.
+Use it as the basis for the report. If no crash address is available, do not call disassembly at a guessed address.
 
-### `crash_threads` ve `crash_stack`
+### `crash_threads` and `crash_stack`
 
-Pagination alanlarını kontrol et. Thread id gerçek dump sonucundan alınmalıdır. Stack frame eksikse bunu parser/symbol limitation olarak yaz; eksik frame’leri uydurma.
+Use pagination fields. Thread ids must come from the actual dump. If frames are missing, report parser/symbol limitations; never fabricate stack frames.
 
 ### `crash_disassemble`
 
-Sadece dump içinde anlamlı ve yüklenmiş bir address etrafında çağır. `before`/`after` sınırlarını küçük tut; disassembly’nin sembolsuz raw instruction olduğunu belirt.
+Call it only around a meaningful address present in loaded dump memory. Keep windows small and state when the result is raw instruction text without symbols.
 
 ### `crash_compare`
 
-Aynı format, architecture, signal/address, thread count ve module count karşılaştırılır. Fark “kök neden” değildir; hipotez üretir. Cross-format karşılaştırmanın sınırlı olduğunu belirt.
+Compare format, architecture, signal/address, thread count, and module count. A difference is evidence for a hypothesis, not a proven root cause. Cross-format comparison is limited.
 
-## 5. Format reddi ve örnek yorum
+## 5. Format rejection
 
-`CrashSessionError: unsupported dump format (magic=b'PK\\x03\\x04')` alırsan bu crash-mcp bug’ı değildir; APK/ZIP doğru şekilde reddedilmiştir. Kullanıcı APK crash analizi istiyorsa önce logcat/tombstone/core dosyasını iste veya Forge/Henry’ye yönlendir.
+If you receive `CrashSessionError: unsupported dump format (magic=b'PK\\x03\\x04')`, this is not a crash-mcp bug; the APK/ZIP was correctly rejected. If the user wants Android crash analysis, ask for a logcat/tombstone/core file or route APK metadata work to Henry/Forge.
 
-Ordinary ELF executable ile ELF core’ı ayır. `ELF` magic tek başına core olduğunu kanıtlamaz; dosya türü ve parser sonucu birlikte değerlendirilmelidir.
+Distinguish an ordinary ELF executable from an ELF core. The `ELF` magic alone does not prove that the file is a core; use the parser and file structure together.
 
-## 6. Hassas veri ve güvenlik
+## 6. Sensitive data and security
 
-Crash dump’lar bellek, token, path, kullanıcı verisi ve stack içerebilir. Raporlarda secret, credential veya kişisel veriyi gereksiz yere tekrar etme. Kullanıcı istemedikçe dump’ı kopyalama, dış servise gönderme veya public issue’a yapıştırma.
+Crash dumps may contain memory, tokens, paths, user data, and stack contents. Do not repeat secrets or personal data unnecessarily. Do not copy or publish dumps without authorization.
 
-Anti-cheat/DRM veya yetkisiz uygulama analizinde crash çıktısını bypass talimatına dönüştürme. Sadece gözlenen crash bilgisi ve savunmacı debugging önerisi sun.
+Do not turn crash analysis into anti-cheat/DRM bypass instructions. Provide observed crash facts and defensive debugging hypotheses only.
 
-## 7. Hata giderme
+## 7. Troubleshooting
 
-- **Unsupported format:** magic ve dosya türünü kontrol et; APK/ordinary ELF/log text ise başka MCP’ye geç.
-- **Core parse failure:** dump tamam mı, architecture ve matching binary doğru mu kontrol et.
-- **No symbols:** `binary_paths`/`symbols_path` eksik olabilir; adresleri kesin fonksiyon adı olarak sunma.
-- **Empty stack:** thread id, dump memory ve frame-pointer/GDB availability durumunu kontrol et.
-- **Size/path limit:** limitleri güvenlik gerekçesiyle rastgele yükseltme; kullanıcı onayı ve kaynak kontrolü olmadan büyük dump işleme.
+- **Unsupported format:** inspect magic and file type; route APK/ordinary ELF/text logs elsewhere.
+- **Core parse failure:** check completeness, architecture, and matching binary.
+- **No symbols:** verify `binary_paths` and `symbols_path`; do not report addresses as definite function names.
+- **Empty stack:** check thread id, dump memory, and GDB/frame-pointer availability.
+- **Size/path limit:** do not increase limits casually; require user authorization and resource review.
 
-## 8. Test ve kalite kontrol
+## 8. Tests and quality checks
 
-Kod değişikliğinden sonra:
+After code changes, run:
 
 ```bash
 pytest -q
@@ -84,8 +84,8 @@ ruff check src tests
 mypy src
 ```
 
-Linux core fixture üretme testleri gerçek crash fixture’ı kullanabilir; bunu user-owned production dump ile karıştırma. Minidump testleri mock olabilir. Bir format rejection davranışı değişirse APK/ZIP, ordinary ELF ve bozuk magic regression testlerini koru.
+Linux core fixture tests may use an intentionally crashing test fixture; do not confuse it with a production dump. Minidump tests may be mocked. Preserve regression tests for APK/ZIP, ordinary ELF, and corrupt-magic rejection behavior.
 
-## 9. Rapor standardı
+## 9. Report standard
 
-Rapor; dump hash/path, format, architecture, crash signal/exception, faulting thread, crash address, modules, stack/disassembly, symbol status, confidence ve limitations içermelidir. “Crash bulundu” ile “kök neden kanıtlandı” ifadelerini ayır. Runtime replay yapılmadıysa açıkça belirt.
+Include dump hash/path, format, architecture, signal/exception, faulting thread, crash address, modules, stack/disassembly, symbol status, confidence, and limitations. Separate “a crash was observed” from “the root cause was proven.” State explicitly when no runtime replay occurred.
