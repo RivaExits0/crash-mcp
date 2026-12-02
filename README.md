@@ -5,85 +5,68 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue.svg)](https://www.python.org/)
 
-**crash-mcp** is an MCP server that inspects native crash dumps (ELF core and
-Windows minidump) and presents the crash reason, faulting thread, and stack
-trace to an AI assistant. It never executes the dump.
+**crash-mcp is a Model Context Protocol (MCP) server for inspecting native crash dumps.** It loads Linux/Unix ELF core files and Windows minidumps, then exposes crash summaries, threads, stack information, disassembly, and dump comparisons to an MCP client over **stdio**. It parses the supplied files; it does not execute a dump.
 
-> **Turkish / Türkçe:** crash-mcp, ELF core ve Windows minidump çökme dökümlerini
-> inceleyen bir MCP sunucusudur. Çökme nedeni, hata veren iş parçacığı ve stack
-> trace'i bir AI asistanına sunar. Döküm dosyasını asla çalıştırmadan, salt
-> okunur analiz yapar.
+> **Turkish / Türkçe:** crash-mcp, ELF core ve Windows minidump dosyalarını inceleyen bir MCP sunucusudur. Çökme özeti, iş parçacıkları, stack bilgisi, disassembly ve dump karşılaştırmasını stdio üzerinden MCP istemcilerine sunar. Döküm dosyasını çalıştırmaz.
 
----
+## What it supports
 
-## ✨ What's New in v0.1.1
+- **ELF core dumps:** format, architecture, process/thread/module data, registers, memory-backed disassembly, and optional GDB backtraces.
+- **Windows minidumps:** architecture, exception, thread/module data, memory-backed disassembly, and best-effort frame-pointer stack walking.
+- **One active session:** `crash_load` replaces the current dump only after the new dump has been parsed successfully.
+- **Bounded inspection:** thread and stack results are paginated; input sizes, binary-path counts, and disassembly windows are capped.
+- **Python 3.10–3.12:** the package is configured for Python 3.10 or newer; CI exercises 3.10, 3.11, and 3.12 on Linux.
 
-- 🛡 **Bounded dump handling**: size/path limits, atomic failed loads
-- 🔍 **Safe gdb invocation**: absolute paths, auto-load disabled, output capped
-- 📖 **Direct segment reads**: no full-segment loading
-- 🐍 **Python 3.10–3.12** on Linux CI
-- 📋 **Lint & type checks** (ruff + mypy) in CI
+## Platform notes
 
-## Platform Support
+| Platform | ELF core | Windows minidump | Notes |
+| --- | --- | --- | --- |
+| Linux | Full analysis; GDB backtraces when `gdb` is installed | Supported | Install `gcc`, `gdb`, and `binutils` for the full fixture/test workflow. |
+| Windows | Summary/core metadata only | Supported | ELF stack traces are unavailable because the GDB path is Linux-oriented. |
+| macOS | Summary/core metadata only | Supported | Minidump tests are supported; GDB may not be installed. |
 
-| Platform | ELF core (gdb) | Windows minidump | Notes |
-|----------|----------------|------------------|-------|
-| Linux    | ✅ Full        | ✅ Yes           | gdb required for ELF core stack traces |
-| Windows  | ⚠️ Summary only| ✅ Full          | gdb is not available; minidump is the primary path |
-| macOS    | ⚠️ Summary only| ✅ Yes           | gdb may not be installed |
+## Installation
 
-On Windows, ELF core dumps can still be parsed for basic info (arch, threads,
-modules), but stack traces via `gdb` are unavailable. Windows minidump files
-are fully supported.
+The repository defines the `crash-mcp` console entry point as `crash_mcp.server:main`.
 
----
+### Install a tagged release from GitHub
 
-## Install
-
-crash-mcp is distributed from GitHub; it is not published on PyPI.
-
-### From GitHub (pinned release)
 ```bash
-pip install "crash-mcp @ git+https://github.com/RivaExits0/crash-mcp.git@v0.1.1"
+python -m pip install \
+  "crash-mcp @ git+https://github.com/RivaExits0/crash-mcp.git@v0.1.1"
 ```
 
-### From Source
+### Install from a checkout
+
 ```bash
 git clone https://github.com/RivaExits0/crash-mcp.git
 cd crash-mcp
-pip install -e .[dev]    # or just `pip install -e .` for production
+python -m pip install -e ".[dev]"
 ```
 
-> **System requirements (Linux):** `gcc`, `gdb`, and `binutils` for building test fixture. Optional: install `gdb` for ELF core stack traces (Linux only).
+For a runtime-only editable install, use `python -m pip install -e .`. The package dependencies are `mcp`, `pyelftools`, `minidump`, and `capstone`; the `dev` extra adds pytest and the `lint` extra adds Ruff and mypy.
 
----
+### Optional system dependencies
 
-## Build the Test Fixture (Linux)
+- **Linux runtime:** install `gdb` to enable ELF core backtraces; `binutils` is useful for the native debugging toolchain.
+- **Linux test fixture:** `gcc` and a system that permits core-dump generation are required by `make core`.
+- **Windows/macOS:** no native ELF fixture is required for the platform-compatible minidump tests.
 
-```bash
-make
-```
+## Run the server
 
-Compiles `tests/crash` and generates `tests/core`. Requires `gcc` and a kernel
-that allows core dumps. On Windows, skip this step; minidump tests use mocks.
-
----
-
-## Run
+After installation, start the stdio server with the console command:
 
 ```bash
 crash-mcp
-# or
-python -m crash_mcp
 ```
 
-The server speaks MCP over **stdio**.
+The process communicates through stdin/stdout using MCP stdio transport. Keep stdout reserved for the MCP connection when embedding or launching the server from another process.
 
----
+## Client configuration
 
-## Claude Desktop Integration
+### Claude Desktop
 
-Add to `claude_desktop_config.json`:
+Add the server to `claude_desktop_config.json`:
 
 ```json
 {
@@ -97,13 +80,23 @@ Add to `claude_desktop_config.json`:
 }
 ```
 
-> **Windows:** If installed via pip, `crash-mcp` should be on PATH. Otherwise use full path: `C:\\path\\to\\crash-mcp\\.venv\\Scripts\\crash-mcp.exe`.
+If the executable is not on `PATH`, replace `command` with its full path. On Windows, for example:
 
----
+```json
+{
+  "mcpServers": {
+    "crash-mcp": {
+      "command": "C:\\path\\to\\.venv\\Scripts\\crash-mcp.exe",
+      "args": [],
+      "env": {}
+    }
+  }
+}
+```
 
-## OpenCode Integration
+### OpenCode
 
-Add to `opencode.json`:
+Add this entry to `opencode.json`:
 
 ```json
 {
@@ -117,256 +110,125 @@ Add to `opencode.json`:
 }
 ```
 
----
+## MCP tools
 
-## MCP Tools
+All tools return JSON text on success or an `error: ...` string on failure. Call `crash_load` before session-dependent tools.
 
-| Tool | Description | When to call |
-|------|-------------|--------------|
-| `crash_load(dump_path, binary_paths=[], symbols_path=None)` | Load a dump (ELF core or Windows minidump) and detect its format. | First, before any other crash_* tool. |
-| `crash_summary()` | Crash type, faulting address, thread, arch, module, symbols. | After `crash_load`. |
-| `crash_threads(limit=20, offset=0)` | List threads (paginated). | To find the faulting thread. |
-| `crash_stack(thread_id, limit=30, offset=0)` | Stack frames for a thread. | After `crash_threads`, to inspect a thread. |
-| `crash_disassemble(address, before=8, after=8)` | Disassemble around an address. | To inspect instructions near crash PC. |
-| `crash_compare(dump_path_a, dump_path_b)` | Compare two dumps. | To check if two crashes are similar. |
+| Tool | Parameters | Purpose |
+| --- | --- | --- |
+| `crash_load` | `dump_path`, optional `binary_paths`, optional `symbols_path` | Parse an ELF core or Windows minidump and load it into the session. Detects format, architecture, threads, modules, and exception/crash information. |
+| `crash_summary` | none | Return a short summary of the loaded dump, including crash location/thread, architecture, module information, symbol-resolution status, and ELF GDB availability. |
+| `crash_threads` | optional `limit` (default `20`), `offset` (default `0`) | List threads with IDs, state, program counter, and a stack-summary hint. |
+| `crash_stack` | `thread_id`, optional `limit` (default `30`), `offset` (default `0`) | Return a paginated stack. ELF uses batch GDB when available; minidumps use a best-effort frame-pointer walk. |
+| `crash_disassemble` | `address`, optional `before` (default `8`), `after` (default `8`) | Disassemble instructions around an address present in the loaded dump. |
+| `crash_compare` | `dump_path_a`, `dump_path_b` | Load and compare two dumps. Same-format comparisons include architecture, crash signal/address, thread counts, and module counts; cross-format comparison is limited. |
 
----
+A typical workflow is:
 
-### Tool: `crash_load`
+1. Call `crash_load` with the dump path and, for ELF symbolization, the matching executable(s) and optional symbols file.
+2. Call `crash_summary` to identify the crash address and faulting thread.
+3. Call `crash_threads`, then `crash_stack` for the relevant thread.
+4. Call `crash_disassemble` around the crash address when the dump contains readable memory.
+5. Use `crash_compare` when comparing two dump files.
 
-**Example call:**
+### Example calls
+
 ```json
-{"tool": "crash_load", "args": {"dump_path": "tests/core", "binary_paths": ["tests/crash"]}}
+{"tool":"crash_load","args":{"dump_path":"tests/core","binary_paths":["tests/crash"]}}
 ```
 
-**Example output:**
 ```json
-{
-  "format": "ELF core",
-  "arch": "arm64",
-  "os": "Linux/Unix",
-  "process_name": "crash",
-  "crash_thread": 4486,
-  "crash_signal": "SIGSEGV",
-  "signal_code": 1,
-  "crash_pc": "0x4007c4",
-  "crash_pc_str": "0x4007c4 (/path/to/tests/crash+0x7c4)",
-  "thread_count": 1,
-  "module_count": 3,
-  "gdb_available": true
-}
+{"tool":"crash_threads","args":{"limit":5,"offset":0}}
 ```
 
----
-
-### Tool: `crash_summary`
-
-**Example call:**
 ```json
-{"tool": "crash_summary", "args": {}}
+{"tool":"crash_stack","args":{"thread_id":4486,"limit":10,"offset":0}}
 ```
 
-**Example output:**
 ```json
-{
-  "format": "ELF core",
-  "arch": "arm64",
-  "crash_signal": "SIGSEGV",
-  "crash_thread": 4486,
-  "crash_pc": "0x4007c4",
-  "process_name": "crash"
-}
+{"tool":"crash_disassemble","args":{"address":"0x4007c4","before":2,"after":2}}
 ```
 
----
-
-### Tool: `crash_threads`
-
-**Example call:**
 ```json
-{"tool": "crash_threads", "args": {"limit": 5, "offset": 0}}
+{"tool":"crash_compare","args":{"dump_path_a":"tests/core","dump_path_b":"tests/core"}}
 ```
 
-**Example output:**
-```json
-{
-  "total": 1,
-  "offset": 0,
-  "limit": 5,
-  "threads": [
-    {
-      "thread_id": 4486,
-      "state": "crashed",
-      "signal": 11,
-      "pc": "0x4007c4",
-      "pc_str": "0x4007c4 (/path/to/tests/crash+0x7c4)"
-    }
-  ]
-}
-```
+## Pagination and bounds
 
----
+`crash_threads` and `crash_stack` return `total`, `offset`, `limit`, `returned`, and `has_more` fields. The effective `limit` for both tools is capped at 1,000 items. Disassembly windows are capped at 32 instructions before and after the requested address.
 
-### Tool: `crash_stack`
-
-**Example call:**
-```json
-{"tool": "crash_stack", "args": {"thread_id": 4486, "limit": 10, "offset": 0}}
-```
-
-**Example output:**
-```json
-{
-  "thread_id": 4486,
-  "source": "gdb",
-  "total": 2,
-  "offset": 0,
-  "limit": 10,
-  "frames": [
-    {"index": 0, "text": "#0  0x00000000004007c4 in boom (x=42) at crash.c:6"},
-    {"index": 1, "text": "#1  0x00000000004007e4 in main () at crash.c:10"}
-  ],
-  "gdb_error": null
-}
-```
-
----
-
-### Tool: `crash_disassemble`
-
-**Example call:**
-```json
-{"tool": "crash_disassemble", "args": {"address": "0x4007c4", "before": 2, "after": 2}}
-```
-
-**Example output:**
-```json
-{
-  "address": "0x4007c4",
-  "address_str": "0x4007c4 (/path/to/tests/crash+0x7c4)",
-  "before": 2,
-  "after": 2,
-  "instructions": [
-    {"address": 0x4007c0, "mnemonic": "str", "op_str": "w1, [x8]", "bytes": "..."},
-    {"address": 0x4007c4, "mnemonic": "ret", "op_str": "", "bytes": "..."}
-  ]
-}
-```
-
----
-
-### Tool: `crash_compare`
-
-**Example call:**
-```json
-{"tool": "crash_compare", "args": {"dump_path_a": "tests/core", "dump_path_b": "tests/core"}}
-```
-
-**Example output:**
-```json
-{
-  "format_a": "elf_core",
-  "format_b": "elf_core",
-  "crash_signal_a": "SIGSEGV",
-  "crash_signal_b": "SIGSEGV",
-  "crash_pc_a": "0x4007c4",
-  "crash_pc_b": "0x4007c4",
-  "thread_count_a": 1,
-  "thread_count_b": 1
-}
-```
-
----
-
-## Pagination (`limit` / `offset`)
-
-`crash_threads` and `crash_stack` support `limit` and `offset`:
-- `limit`: maximum number of items to return (default 20 for threads, 30 for stack)
-- `offset`: number of items to skip (default 0)
-
-Response includes a `pagination`-style object with `total`, `offset`, `limit`, `returned`, and `has_more`.
-
----
-
-## Testing
-
-### Linux (full suite)
+By default, `crash_load` rejects dumps larger than 4 GiB and more than 256 binary paths. Override these process-level defaults only when appropriate:
 
 ```bash
-make test
+CRASH_MAX_DUMP_BYTES=8589934592 CRASH_MAX_BINARY_PATHS=512 crash-mcp
 ```
 
-Runs the full pytest suite: ELF core integration (real core dump + gdb),
-minidump parser, MCP smoke test, error paths, pagination. 31 tests.
+## Security and data handling
 
-### Windows (minidump only)
-
-```bash
-python -m pytest tests/test_minidump_mock.py tests/test_extra.py -q
-```
-
-Runs minidump mock tests and session/validation tests that do not require a
-core dump or gdb.
-
-### macOS (minidump only)
-
-```bash
-python -m pytest tests/test_minidump_mock.py tests/test_extra.py -q
-```
-
----
-
-## Architecture
-
-```
-src/crash_mcp/
-├── server.py           MCP tool definitions (stdio transport)
-├── analyzer.py         Session management and common reporting
-├── elf_core.py         ELF core parsing and gdb-based stack traces (Linux)
-├── minidump_reader.py  Windows minidump parsing
-└── platform_utils.py   Cross-platform paths, subprocess, file I/O
-```
-
----
-
-## Security
-
-- No `shell=True`; external commands use argument lists with timeouts.
-- No dump execution, no network, no filesystem scanning beyond provided paths.
-- Sensitive memory is not returned by default; only registers, addresses, frames.
-
----
+- The server does not execute the supplied dump and does not scan the filesystem beyond paths provided to its tools.
+- External commands are invoked with argument lists rather than `shell=True`; the GDB path uses an absolute executable, batch mode, a timeout, and disables GDB auto-loading.
+- Dump, binary, and symbol paths are validated, normalized, and checked for existence. Failed loads do not replace an already-loaded session.
+- The server does not make network requests as part of crash analysis.
+- Results focus on metadata, registers, addresses, frames, and disassembly. Treat dump files, paths, symbol files, and returned crash data as sensitive; access to the MCP server should be restricted accordingly.
 
 ## Limitations
 
-- ELF core stack traces require gdb (Linux only).
-- Minidump stack traces are best-effort frame-pointer walks.
-- Minidump thread context parsing depends on the minidump library version.
-- On Windows, ELF core stack traces are unavailable (no gdb).
-- Static analysis cannot guarantee runtime behaviour.
+- ELF stack traces require a working `gdb` installation and matching binary paths; without GDB, the tool reports registers/PC information or an unavailable-stack reason.
+- Minidump stacks are best-effort frame-pointer walks and may be incomplete. Thread-context support depends on the installed `minidump` library and the data present in the dump.
+- Disassembly requires readable memory at or around the requested address and an architecture that Capstone can decode.
+- Cross-format comparisons provide only a limited common summary; missing symbols and missing dump fields are reported as unknown rather than inferred.
+- Static dump inspection cannot guarantee the original runtime behavior.
 
----
+## Testing and development
 
-## 🔗 Related Projects
+### Build the Linux ELF fixture
 
-- **forge-mcp** — Game modding toolkit (hex, PE, APK, Unity, Unreal, tables). Use for hex editing, signature generation, APK repacking.
-- **emu-mcp** — Isolated function emulation with Unicorn. Use for verifying function behavior with concrete inputs.
-- **henry-mcp** — Static compatibility analysis for EXE/DLL/APK/Kotlin. Use for checking module compatibility.
-
----
-
-## 📦 Release
-
-- **Latest:** [v0.1.1](https://github.com/RivaExits0/crash-mcp/releases/tag/v0.1.1)
-- **Install from release:** `pip install "crash-mcp @ git+https://github.com/RivaExits0/crash-mcp.git@v0.1.1"`
-
-### Create Release
 ```bash
-git tag -a v0.1.1 -m "crash-mcp v0.1.1: Hardening and safer analysis"
-git push origin v0.1.1
+make core
 ```
 
----
+This compiles `tests/crash` from `tests/crash.c` and creates `tests/core`. The helper intentionally crashes; this is only a test fixture. On non-Linux platforms, use the platform-compatible tests instead.
+
+### Run the full Linux suite
+
+```bash
+make test
+# equivalent after the fixture exists:
+python -m pytest -q
+```
+
+The suite covers ELF parsing, GDB-backed stacks, minidump mocks, MCP smoke behavior, validation, pagination, and hardening paths.
+
+### Run platform-compatible tests
+
+```bash
+python -m pytest tests/test_minidump_mock.py tests/test_extra.py -q
+```
+
+### Run checks used by CI
+
+```bash
+python -m pip install -e ".[lint]"
+ruff check src tests
+mypy src/crash_mcp
+```
+
+### Clean generated fixtures
+
+```bash
+make clean
+```
+
+## Project layout
+
+```text
+src/crash_mcp/
+├── server.py           MCP tool definitions and stdio entry point
+├── analyzer.py         Session management, validation, pagination, reporting
+├── elf_core.py         ELF core parsing and GDB-backed stack traces
+├── minidump_reader.py  Windows minidump parsing
+└── platform_utils.py   Cross-platform paths, subprocess, and file helpers
+```
 
 ## License
 
