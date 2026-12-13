@@ -10,7 +10,7 @@ try:
 except Exception:
     from mcp.server.mcpserver import MCPServer as FastMCP
 
-from crash_mcp.analyzer import SESSION
+from crash_mcp.analyzer import SESSION, CrashAnalyzer
 
 mcp = FastMCP("crash")
 
@@ -92,9 +92,9 @@ def crash_disassemble(address: Any, before: int = 8, after: int = 8) -> str:
     Use to inspect instructions near the crash address. before/after are
     instruction counts (capped). Returns an error if memory is unavailable.
     """
-    before = max(0, min(int(before), 32))
-    after = max(0, min(int(after), 32))
     try:
+        before = max(0, min(int(before), 32))
+        after = max(0, min(int(after), 32))
         return _ok(SESSION.disassemble(address, before, after))
     except Exception as e:
         return _err(e)
@@ -107,11 +107,14 @@ def crash_compare(dump_path_a: str, dump_path_b: str) -> str:
     Use to check whether two crashes have the same type/address/module/thread
     counts. Best-effort; missing symbols are reported.
     """
+    analyzer = CrashAnalyzer()
     try:
-        SESSION.load(dump_path_a)
-        return _ok(SESSION.compare(dump_path_b))
+        analyzer.load(dump_path_a)
+        return _ok(analyzer.compare(dump_path_b))
     except Exception as e:
         return _err(e)
+    finally:
+        analyzer.close()
 
 
 def main():

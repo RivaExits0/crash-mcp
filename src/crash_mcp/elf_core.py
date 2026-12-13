@@ -33,10 +33,17 @@ class ElfCore:
         self.path = path
         if not os.path.isfile(path):
             raise ElfCoreError(f"file not found: {path}")
+        file_handle = None
         try:
-            self._f = open(path, "rb")
+            file_handle = open(path, "rb")
+            self._f = file_handle
             self.elf = ELFFile(self._f)
         except Exception as e:
+            if file_handle is not None:
+                try:
+                    file_handle.close()
+                except Exception:
+                    pass
             raise ElfCoreError(f"not a valid ELF file: {e}")
         if self.elf.header.e_type != "ET_CORE":
             self.close()

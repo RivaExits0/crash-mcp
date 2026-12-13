@@ -18,6 +18,7 @@ import make_core  # noqa: E402
 
 import crash_mcp.analyzer as analyzer_mod  # noqa: E402
 import crash_mcp.elf_core as elf_core_mod  # noqa: E402
+import crash_mcp.server as server_mod  # noqa: E402
 from crash_mcp.analyzer import CrashAnalyzer, CrashSessionError  # noqa: E402
 from crash_mcp.elf_core import ElfCore  # noqa: E402
 from crash_mcp.minidump_reader import MinidumpAnalyzer, MinidumpError  # noqa: E402
@@ -64,6 +65,50 @@ def test_elf_rejecting_noncore_closes_file(tmp_path, monkeypatch):
     with pytest.raises(elf_core_mod.ElfCoreError, match="not an ELF core dump"):
         ElfCore(str(path))
     assert opened and opened[0].closed
+
+
+def test_elf_rejecting_malformed_file_closes_file(tmp_path, monkeypatch):
+    path = tmp_path / "malformed"
+    path.write_bytes(b"\x7fELF" + b"malformed")
+    opened = []
+    real_open = open
+
+    def tracked_open(*args, **kwargs):
+        handle = real_open(*args, **kwargs)
+        opened.append(handle)
+        return handle
+
+    monkeypatch.setattr("builtins.open", tracked_open)
+    with pytest.raises(elf_core_mod.ElfCoreError, match="not a valid ELF file"):
+        ElfCore(str(path))
+    assert opened and opened[0].closed
+
+
+def test_server_disassemble_bad_counts_returns_error():
+    assert server_mod.crash_disassemble("0x1000", before="bad").startswith("error:")
+
+
+def test_server_compare_failure_preserves_active_session(monkeypatch):
+    active = object()
+
+    class _Session:
+        loaded = active
+
+    class _TemporaryAnalyzer:
+        def load(self, path):
+            assert path == "first.core"
+
+        def compare(self, path):
+            raise CrashSessionError("failed to load second dump: missing")
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(server_mod, "SESSION", _Session())
+    monkeypatch.setattr(server_mod, "CrashAnalyzer", _TemporaryAnalyzer)
+    result = server_mod.crash_compare("first.core", "missing.core")
+    assert result.startswith("error: failed to load second dump")
+    assert server_mod.SESSION.loaded is active
 
 
 # --------------------------------------------------------------------------- #
